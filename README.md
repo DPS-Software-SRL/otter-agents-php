@@ -2,7 +2,7 @@
 
 Corre agentes en el motor de [otter-agents](https://github.com/DPS-Software-SRL/otter-agents). El agente se define en el código de la app y sus tools corren en la app. El motor solo ve sus nombres, schemas y resultados.
 
-Pide PHP 8.1 o más nuevo y la extensión curl. No tiene dependencias de Composer.
+Pide PHP 8.3 o más nuevo y la extensión curl. 8.3 es la rama más vieja con soporte de php.net. No tiene dependencias de Composer.
 
 ```php
 use OtterAgents\Agent;
@@ -83,11 +83,11 @@ Falta decidir cómo lo instala el build de una imagen en Otter, que no tiene cre
 
 ## Pruebas
 
-Las pruebas corren en Docker con la imagen de PHP 8.1, así se prueba la versión mínima:
+Las pruebas corren en Docker con la imagen de PHP 8.3, así se prueba la versión mínima:
 
 ```bash
 docker run --rm -u $(id -u):$(id -g) -v "$PWD":/app -w /app -e COMPOSER_HOME=/tmp/composer composer:2 install
-docker run --rm -u $(id -u):$(id -g) -v "$PWD":/app -w /app php:8.1-cli php vendor/bin/phpunit
+docker run --rm -u $(id -u):$(id -g) -v "$PWD":/app -w /app php:8.3-cli php vendor/bin/phpunit
 ```
 
 `SchemaTest` y `AgentTest` no necesitan nada más. `AgentTest` levanta con `php -S` un motor falso (`tests/fake_engine.php`) que contesta con un guion.
@@ -110,7 +110,7 @@ Y desde este repo:
 
 ```bash
 docker run --rm --network host -u $(id -u):$(id -g) -v "$PWD":/app -w /app \
-  -e OTTER_AGENTS_E2E_URL=http://127.0.0.1:18931 -e OTTER_AGENTS_E2E_KEY=$KEY php:8.1-cli php vendor/bin/phpunit
+  -e OTTER_AGENTS_E2E_URL=http://127.0.0.1:18931 -e OTTER_AGENTS_E2E_KEY=$KEY php:8.3-cli php vendor/bin/phpunit
 ```
 
 ## Versiones
