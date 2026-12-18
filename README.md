@@ -1,8 +1,8 @@
 # otter-agents para PHP
 
-Corre agentes en el motor de [otter-agents](https://github.com/DPS-Software-SRL/otter-agents). El agente se define en el código de la app y sus tools corren en la app. El motor solo ve sus nombres, schemas y resultados.
+SDK de PHP para correr agentes en el motor de [otter-agents](https://github.com/DPS-Software-SRL/otter-agents). El agente y sus tools se definen en la app. El motor corre el modelo, y cuando el modelo pide una tool, el SDK la ejecuta en la app y le manda el resultado al motor.
 
-Pide PHP 8.3 o más nuevo y la extensión curl. 8.3 es la rama más vieja con soporte de php.net. No tiene dependencias de Composer.
+Necesita PHP 8.3 o más nuevo y la extensión curl. No usa otros paquetes.
 
 ```php
 use OtterAgents\Agent;
@@ -51,26 +51,67 @@ $answer = $classifier->run(
 $answer->category; // Category::Billing
 ```
 
-El ejemplo completo está en `examples/classify.php`.
+`run` espera a que el agente termine y devuelve un `Classification`. El ejemplo completo, que se puede correr, está en `examples/classify.php`.
 
-## Cómo funciona
+## Conexión con el motor
 
-- `run` bloquea hasta la respuesta. URL y key salen de `OTTER_AGENTS_URL` y `OTTER_AGENTS_KEY`, que Otter pone en el servicio, o de un `new Client($url, $key)` que se pasa con `client:`.
-- `key` identifica el run. Si la app se cae, volver a llamar con la misma key retoma el mismo run en vez de empezar otro. En un job de Laravel, la key sale del modelo que procesa el job, así un reintento de la cola retoma el run. Con la misma key y otro spec, el SDK lanza `SpecChangedException`.
-- El schema de entrada de una tool sale de los parámetros de su closure, y el de la salida, de los parámetros del constructor de la clase de `output`. Valen `string`, `int`, `float`, `bool`, enums con valores, otras clases con constructor y `mixed`. Un `array` es una lista, y `#[ListOf(Item::class)]` o `#[ListOf('string')]` dice de qué. Un parámetro con valor por defecto o tipo `?T` es opcional. `#[Desc('...')]` agrega la descripción que ve el modelo. Un tipo que JSON no puede llevar, como una unión o una clase sin constructor, lanza `LogicException` al crear el agente o la tool.
-- Sin `output`, `run` devuelve el último texto del modelo.
-- Las tools que el modelo pide juntas corren una después de otra, porque PHP no tiene hilos.
-- Cualquier `Throwable` dentro de una tool le llega al modelo como error de la tool y no corta el run. Eso incluye un `TypeError` porque el modelo mandó un argumento de otro tipo.
-- El motor puede pedir dos veces la misma llamada. Una tool con efectos usa `Tool::callId()` como clave de idempotencia.
-- Los errores de red y los `503` se reintentan con backoff y la misma key. Los demás llegan como `InvalidException`, `UnauthorizedException`, `NotFoundException`, `SpecChangedException`, `LimitException`, `RunFailedException` o `RunCancelledException`. Todas extienden `OtterAgentsException`, que trae el código del protocolo en `errorCode` y si se puede reintentar en `retryable`. `LimitException` aparece con el tope de runs simultáneos del tenant y cuando el run llega a su tope de pasos o de duración: un job puede reprogramarse.
-- `runtime` elige el loop del agente: `'langgraph'` (el valor por defecto del motor), `'deepagents'` o `'claude'` (Claude Agent SDK). Con `sandbox: true` el agente tiene tools de archivos y de shell en un sandbox de E2B del run, en cualquier runtime.
-- Nada cancela el run solo. Un motor caído lanza `UnavailableException` y deja el run vivo, para que un reintento con la misma key lo retome. Para cancelar está `$client->cancel($runId)`, que lanza `RunFinishedException` si el run ya terminó.
+El SDK toma la URL del motor y la key del tenant de `OTTER_AGENTS_URL` y `OTTER_AGENTS_KEY`. En Otter esas variables ya están en el servicio. Fuera de Otter se pasan a mano con `client: new Client($url, $key)`.
 
-En PHP-FPM, un `run` ocupa un worker mientras dura. En un request van solo agentes cortos. Los demás van en un job de la cola.
+## La key del run
 
-## Instalarlo en una app
+La app elige la key de cada run, como `claim-{$claim->id}` en el ejemplo. Si la app se cae en medio de un run, llamar a `run` de nuevo con la misma key retoma ese run en vez de empezar otro. Por eso conviene correr los agentes en un job de la cola, con una key armada con el id de lo que procesa el job: si la cola reintenta el job, retoma el run.
 
-El repo es privado, así que Composer lo baja de GitHub con credenciales:
+Si se usa la misma key con un agente distinto (otro modelo, otras instrucciones u otras tools), el SDK lanza `SpecChangedException`.
+
+## Tipos
+
+El modelo ve un schema JSON de cada tool, y el SDK lo arma con los parámetros de la closure. Con la respuesta pasa lo mismo: el schema sale de los parámetros del constructor de la clase de `output`, y `run` devuelve un objeto de esa clase. Sin `output`, `run` devuelve el texto final del modelo.
+
+| En PHP | En el schema |
+|---|---|
+| `string`, `int`, `float`, `bool` | el mismo tipo |
+| un enum con valores, como `Category` | uno de sus valores |
+| una clase con constructor | un objeto con los parámetros del constructor |
+| `array` con `#[ListOf(Line::class)]` o `#[ListOf('string')]` | una lista de ese tipo |
+| `mixed` o sin tipo | cualquier valor |
+
+Un parámetro con valor por defecto o con tipo `?T` es opcional. `#[Desc('...')]` le agrega una descripción para el modelo. Las uniones como `int|string` y las clases sin constructor no tienen schema, y el SDK lanza `LogicException` al crear el agente o la tool.
+
+## Errores en las tools
+
+Si una tool lanza una excepción, el modelo la recibe como resultado de la tool y el run sigue. Lo mismo pasa con el `TypeError` de PHP cuando el modelo manda un argumento de otro tipo.
+
+Si la app se cae después de correr una tool y antes de mandar el resultado, al retomar el run la tool corre otra vez. Una tool que escribe algo puede usar `Tool::callId()` para no hacerlo dos veces, como `mark_urgent` en el ejemplo.
+
+## Errores del motor
+
+El SDK reintenta solo los errores de red y las respuestas 503. Los demás errores llegan como excepciones, todas subclases de `OtterAgentsException`:
+
+| Excepción | Cuándo |
+|---|---|
+| `InvalidException` | el motor rechazó el pedido, o faltan la URL o la key |
+| `UnauthorizedException` | la key del tenant no vale |
+| `NotFoundException` | el run no existe |
+| `SpecChangedException` | la key del run ya se usó con otro agente |
+| `LimitException` | el tenant tiene demasiados runs a la vez, o el run llegó a su tope de pasos (`maxSteps`) o de duración (`maxDurationS`) |
+| `RunFailedException` | el run falló en el motor |
+| `RunCancelledException` | alguien canceló el run |
+| `RunFinishedException` | se quiso cancelar un run que ya había terminado |
+| `UnavailableException` | el motor no contestó ni después de 8 reintentos |
+
+Con `UnavailableException` el run sigue vivo en el motor, y llamar a `run` con la misma key lo retoma. Para cancelarlo está `$client->cancel($runId)`.
+
+## Runtime y sandbox
+
+`runtime` elige qué corre el loop del agente en el motor: `'langgraph'` (el que usa el motor si no se pasa), `'deepagents'` o `'claude'` (Claude Agent SDK). Con `sandbox: true` el agente tiene además un sandbox de E2B con archivos y shell, en cualquiera de los tres.
+
+## Dónde correrlo
+
+`run` bloquea el proceso mientras el agente trabaja. En PHP-FPM eso ocupa un worker, así que en un request web van solo agentes que terminan en pocos segundos, y los demás en un job de la cola. Si el modelo pide varias tools a la vez, el SDK las corre una por una.
+
+## Instalación
+
+El repo es privado, así que Composer lo baja de GitHub con las credenciales de quien instala:
 
 ```json
 {
@@ -79,40 +120,25 @@ El repo es privado, así que Composer lo baja de GitHub con credenciales:
 }
 ```
 
-Falta decidir cómo lo instala el build de una imagen en Otter, que no tiene credenciales de GitHub. Hay tres opciones: hacer público el repo, usar Packagist privado o pasar `COMPOSER_AUTH` como secreto del build.
+Todavía no está resuelto cómo lo instala el build de una imagen en Otter, que no tiene esas credenciales.
 
 ## Pruebas
 
-Las pruebas corren en Docker con la imagen de PHP 8.3, así se prueba la versión mínima:
+Las pruebas corren en Docker, con la imagen de PHP 8.3 para probar la versión mínima. No hace falta tener PHP instalado.
 
 ```bash
 docker run --rm -u $(id -u):$(id -g) -v "$PWD":/app -w /app -e COMPOSER_HOME=/tmp/composer composer:2 install
 docker run --rm -u $(id -u):$(id -g) -v "$PWD":/app -w /app php:8.3-cli php vendor/bin/phpunit
 ```
 
-`SchemaTest` y `AgentTest` no necesitan nada más. `AgentTest` levanta con `php -S` un motor falso (`tests/fake_engine.php`) que contesta con un guion.
-
-`E2ETest` corre contra un motor de verdad cuyos workers usan el modelo de guion de `engine/tests/e2e_worker.py` en otter-agents, así que no llama a ningún modelo. Desde `engine/` de otter-agents, con el Postgres de `engine/compose.yaml` levantado:
+Así corren todas menos `E2ETest`, que necesita un motor de verdad y se saltea. Para correrla:
 
 ```bash
-export DATABASE_URL=postgresql://otter:otter@127.0.0.1:55432/otter_agents PORT=18931 LONG_POLL_S=2 \
-  E2E_CALLS_FILE=/tmp/calls.txt E2E_KEYS_FILE=/tmp/keys.txt E2E_SANDBOX_DIR=/tmp/sandboxes E2E_SLOW_S=3 \
-  PYTHONPATH=$PWD ANTHROPIC_API_KEY=unused \
-  ADMIN_TOKEN=$(uv run python -c "import secrets; print(secrets.token_urlsafe(32))")
-mkdir -p /tmp/sandboxes
-.venv/bin/python -m otter_engine api & .venv/bin/python tests/e2e_worker.py &
-admin() { curl -sf -X "$1" "http://127.0.0.1:18931/admin/v1$2" -H "Authorization: Bearer $ADMIN_TOKEN" "${@:3}"; }
-admin PUT /tenants/t1 -H 'Content-Type: application/json' -d '{}'
-KEY=$(admin POST /tenants/t1/keys | uv run python -c "import json, sys; print(json.load(sys.stdin)['key'])")
+tests/e2e.sh ../otter-agents
 ```
 
-Y desde este repo:
-
-```bash
-docker run --rm --network host -u $(id -u):$(id -g) -v "$PWD":/app -w /app \
-  -e OTTER_AGENTS_E2E_URL=http://127.0.0.1:18931 -e OTTER_AGENTS_E2E_KEY=$KEY php:8.3-cli php vendor/bin/phpunit
-```
+El script levanta el motor de otter-agents con un modelo de prueba que sigue un guion fijo, así que no gasta tokens, y al final lo apaga. Necesita el venv del motor (`engine/.venv`) y su Postgres de pruebas (`docker compose up -d --wait` en `engine/`).
 
 ## Versiones
 
-La versión está en `Client::VERSION` (`src/Client.php`), que va en el `User-Agent` como `otter-agents-php/0.1.0`, y los releases son tags `v0.1.0`. Al subirla hay que subir también `SDK_LATEST` en `engine/otter_engine/runs.py` de otter-agents, con la que `/admin/v1/usage` marca como viejas las versiones anteriores.
+La versión del SDK está en `Client::VERSION` y el SDK la manda en cada pedido. Para sacar una nueva hay que subir ese número, crear el tag `vX.Y.Z` y actualizar la versión de PHP en `SDK_LATEST` (`engine/otter_engine/runs.py` de otter-agents). Con esa tabla el motor detecta qué apps usan un SDK viejo.

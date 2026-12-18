@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Against a real engine whose workers run the scripted model of engine/tests/e2e_worker.py in
  * otter-agents: the first word of the message picks what the model does. Skipped unless
- * OTTER_AGENTS_E2E_URL and OTTER_AGENTS_E2E_KEY are set; README.md says how to start one.
+ * OTTER_AGENTS_E2E_URL and OTTER_AGENTS_E2E_KEY are set; tests/e2e.sh starts one.
  */
 final class E2ETest extends TestCase
 {
