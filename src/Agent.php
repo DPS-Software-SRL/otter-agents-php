@@ -40,12 +40,16 @@ final class Agent
      * retry) picks up the same run instead of starting another. The tools of a batch run one
      * after the other, in this process.
      *
+     * $files go to the model with the message (File::read($path)). The engine takes up to 20,
+     * 5 MB in all, and rejects types the model can't read with InvalidException.
+     *
      * Nothing here cancels the run: an engine that keeps failing throws UnavailableException
      * and leaves the run alive, so a retry with the same key picks it up. Client::cancel() stops
      * a run on purpose.
      *
      * @param Tool[]                $tools
      * @param array<string, string> $tags
+     * @param File[]                $files
      * @return T|string|null
      */
     public function run(
@@ -56,9 +60,14 @@ final class Agent
         ?string $threadId = null,
         ?string $userId = null,
         array $tags = [],
+        array $files = [],
     ): mixed {
         $client ??= new Client();
-        $body = ['key' => $key, 'agent' => $this->name, 'spec' => $this->spec($tools), 'input' => ['message' => $message]];
+        $input = ['message' => $message];
+        if ($files !== []) {
+            $input['files'] = array_values(array_map(fn (File $file) => $file->body(), $files));
+        }
+        $body = ['key' => $key, 'agent' => $this->name, 'spec' => $this->spec($tools), 'input' => $input];
         if ($threadId !== null && $threadId !== '') {
             $body['thread_id'] = $threadId;
         }
@@ -72,7 +81,16 @@ final class Agent
         foreach ($tools as $tool) {
             $byName[$tool->name] = $tool;
         }
-        return $this->follow($client, $client->createRun($body), $byName);
+        $run = $client->createRun($body);
+        if ($files !== [] && !array_key_exists('files', $run)) {
+            // An engine from before files ignores them, and the model would answer without them.
+            try {
+                $client->cancel($run['id']);
+            } catch (OtterAgentsException) {
+            }
+            throw new InvalidException('this engine does not read files: it needs a newer otter-agents', 'files_unsupported');
+        }
+        return $this->follow($client, $run, $byName);
     }
 
     /** The spec as the engine gets it. Only what is set goes in, so the spec's hash stays the same without it. */

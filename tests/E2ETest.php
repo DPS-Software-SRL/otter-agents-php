@@ -6,6 +6,7 @@ namespace OtterAgents\Tests;
 
 use OtterAgents\Agent;
 use OtterAgents\Client;
+use OtterAgents\File;
 use OtterAgents\LimitException;
 use OtterAgents\RunCancelledException;
 use OtterAgents\SpecChangedException;
@@ -63,6 +64,18 @@ final class E2ETest extends TestCase
         $this->assertSame(['id' => 'a', 'name' => 'ACME'], json_decode($answer['call_0_a']['content'], true));
         $this->assertSame('error', $answer['call_0_b']['status']);
         $this->assertStringContainsString('record b not found', $answer['call_0_b']['content']);
+    }
+
+    public function testFilesReachTheModel(): void
+    {
+        $client = $this->client();
+        $message = self::unique('files');
+        $csv = new File('plans.csv', 'text/csv', "cuit,plan\n30-1,premium\n");
+        $text = self::scripted()->run(key: self::unique('k'), message: $message, client: $client, files: [$csv]);
+
+        // The scripted model answers with the blocks of the first message.
+        $this->assertSame(['Attached file: plans.csv', "text-plain:text/plain:cuit,plan\n30-1,premium\n", $message],
+            json_decode($text, true));
     }
 
     public function testStructuredOutput(): void

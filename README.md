@@ -105,6 +105,16 @@ Con `UnavailableException` el run sigue vivo en el motor, y llamar a `run` con l
 
 `runtime` elige qué corre el loop del agente en el motor: `'langgraph'` (el que usa el motor si no se pasa), `'deepagents'` o `'claude'` (Claude Agent SDK). Con `sandbox: true` el agente tiene además un sandbox de E2B con archivos y shell, en cualquiera de los tres.
 
+## Archivos
+
+`files` le manda archivos al modelo junto con el mensaje: PDF, imágenes (png, jpeg, gif, webp) y texto (txt, csv, md, html, json, xml), hasta 20 y 5 MB en total.
+
+```php
+$answer = $agent->run(key: 'claim-8812', message: $text, files: [File::read('/tmp/factura.pdf')]);
+```
+
+`File::read` saca el tipo de la extensión; si no la conoce, se pasa `mediaType`, o se arma `new File($name, $mediaType, $bytes)`. Un tipo que el modelo no lee es `InvalidException`, así que Word y Excel se convierten antes a PDF o a texto. Si el motor es anterior a los archivos, el SDK cancela el run y lanza `InvalidException` con `errorCode` `files_unsupported`, porque el modelo contestaría sin verlos.
+
 ## Dónde correrlo
 
 `run` bloquea el proceso mientras el agente trabaja. En PHP-FPM eso ocupa un worker, así que en un request web van solo agentes que terminan en pocos segundos, y los demás en un job de la cola. Si el modelo pide varias tools a la vez, el SDK las corre una por una.
