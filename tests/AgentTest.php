@@ -6,6 +6,7 @@ namespace OtterAgents\Tests;
 
 use OtterAgents\Agent;
 use OtterAgents\Client;
+use OtterAgents\File;
 use OtterAgents\InvalidException;
 use OtterAgents\LimitException;
 use OtterAgents\RunCancelledException;
@@ -203,6 +204,52 @@ final class AgentTest extends TestCase
         $client = $this->engine([[201, self::state('completed', 1, ['output' => ['label' => 'x']])]]);
         $this->expectExceptionMessageMatches('/doesn\'t fit/');
         (new Agent('a', 'm', 'i', output: Label::class))->run(key: 'k', message: 'm', client: $client);
+    }
+
+    public function testTheFilesGoInBase64(): void
+    {
+        $client = $this->engine([[201, self::state('completed', 1, ['output' => 'ok',
+            'files' => [['name' => 'receipt.pdf', 'media_type' => 'application/pdf', 'bytes' => 8]]])]]);
+        $pdf = new File('receipt.pdf', 'application/pdf', '%PDF-1.4');
+
+        (new Agent('a', 'm', 'i'))->run(key: 'k', message: 'hi', client: $client, files: [$pdf]);
+
+        $input = json_decode($this->requests()[0]['body'], true)['input'];
+        $this->assertSame(['message' => 'hi', 'files' => [
+            ['name' => 'receipt.pdf', 'media_type' => 'application/pdf', 'data' => 'JVBERi0xLjQ=']]], $input);
+    }
+
+    public function testARunWithoutFilesSendsOnlyTheMessage(): void
+    {
+        $client = $this->engine([[201, self::state('completed', 1, ['output' => 'ok'])]]);
+        (new Agent('a', 'm', 'i'))->run(key: 'k', message: 'hi', client: $client);
+        $this->assertSame(['message' => 'hi'], json_decode($this->requests()[0]['body'], true)['input']);
+    }
+
+    public function testAnEngineThatIgnoresTheFilesStopsTheRun(): void
+    {
+        // No "files" in the answer: an engine from before them.
+        $client = $this->engine([[201, self::state('running', 0)], [200, self::state('cancelled', 0)]]);
+        $pdf = new File('receipt.pdf', 'application/pdf', '%PDF-1.4');
+        try {
+            (new Agent('a', 'm', 'i'))->run(key: 'k', message: 'hi', client: $client, files: [$pdf]);
+            $this->fail('no InvalidException');
+        } catch (InvalidException $e) {
+            $this->assertSame('files_unsupported', $e->errorCode);
+        }
+        $this->assertSame(['/v1/runs', '/v1/runs/run_1/cancel'], array_column($this->requests(), 'path'));
+    }
+
+    public function testReadTakesTheTypeFromTheExtension(): void
+    {
+        foreach (['plans.csv' => 'text/csv', 'PHOTO.JPG' => 'image/jpeg', 'receipt.pdf' => 'application/pdf'] as $name => $type) {
+            $path = self::$dir . '/' . $name;
+            file_put_contents($path, 'x');
+            $this->assertEquals(new File($name, $type, 'x'), File::read($path));
+        }
+        file_put_contents(self::$dir . '/data.zzz', 'x');
+        $this->expectException(InvalidException::class);
+        File::read(self::$dir . '/data.zzz');
     }
 
     public function testUrlAndKeyAreRequired(): void
