@@ -121,16 +121,11 @@ $answer = $agent->run(key: 'claim-8812', message: $text, files: [File::read('/tm
 
 ## Instalación
 
-El repo es privado, así que Composer lo baja de GitHub con las credenciales de quien instala:
-
-```json
-{
-    "repositories": [{"type": "vcs", "url": "https://github.com/DPS-Software-SRL/otter-agents-php"}],
-    "require": {"dps-software-srl/otter-agents": "^0.1"}
-}
+```bash
+composer require dps-software-srl/otter-agents
 ```
 
-Todavía no está resuelto cómo lo instala el build de una imagen en Otter, que no tiene esas credenciales.
+El paquete está en Packagist y el repo es público: no hacen falta credenciales, ni en la máquina del dev ni en el build de la imagen.
 
 ## Pruebas
 
@@ -151,4 +146,4 @@ El script levanta el motor de otter-agents con un modelo de prueba que sigue un 
 
 ## Versiones
 
-La versión del SDK está en `Client::VERSION` y el SDK la manda en cada pedido. Para sacar una nueva hay que subir ese número, crear el tag `vX.Y.Z` y actualizar la versión de PHP en `SDK_LATEST` (`engine/otter_engine/runs.py` de otter-agents). Con esa tabla el motor detecta qué apps usan un SDK viejo.
+La versión del SDK está en `Client::VERSION` y el SDK la manda en cada pedido. Para sacar una nueva hay que subir ese número, crear el tag `vX.Y.Z`, que Packagist publica solo, y actualizar la versión de PHP en `SDK_LATEST` (`engine/otter_engine/runs.py` de otter-agents). Con esa tabla el motor detecta qué apps usan un SDK viejo.
